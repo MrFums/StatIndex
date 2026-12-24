@@ -14,8 +14,11 @@ $root = $PSScriptRoot
 if (-not $SPTPath) { $SPTPath = $env:SPT_PATH }
 $pathFile = Join-Path $root 'spt-path.txt'
 if (-not $SPTPath -and (Test-Path $pathFile)) { $SPTPath = (Get-Content $pathFile -TotalCount 1).Trim() }
-if (-not $SPTPath -or -not (Test-Path (Join-Path $SPTPath 'EscapeFromTarkov_Data'))) {
-    throw 'Point the script at your SPT folder (the one with EscapeFromTarkov_Data in it): -SPTPath D:\SPT, or put the path in spt-path.txt.'
+if (-not $SPTPath -or -not (Test-Path (Join-Path $SPTPath 'BepInEx\core\BepInEx.Unity.IL2CPP.dll'))) {
+    throw 'Point the script at your SPT 5.0 folder: -SPTPath D:\SPT, or put the path in spt-path.txt.'
+}
+if (-not (Test-Path (Join-Path $SPTPath 'BepInEx\interop\Assembly-CSharp.dll'))) {
+    throw "$SPTPath has no BepInEx\interop yet. Start the game once so BepInEx can make it."
 }
 $project = Join-Path $root 'StatIndex\StatIndex.csproj'
 $version = ([xml](Get-Content $project)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1

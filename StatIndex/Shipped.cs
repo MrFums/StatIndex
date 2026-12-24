@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using Newtonsoft.Json;
+using System.Text.Json;
 
 namespace StatIndex
 {
@@ -14,7 +14,9 @@ namespace StatIndex
         public static Dictionary<string, string[]> Maps = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         // keys whose vehicle locks are model defaults, not real
         public static HashSet<string> VehicleDefaults = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // fallback only, see CollectorList
+        // keys no lock uses that a quest asks for, so they're known before the quest is in the player's list
+        public static HashSet<string> QuestKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // fallback only, see QuestItems
         public static HashSet<string> Collector = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public static string Folder => Path.GetDirectoryName(typeof(Plugin).Assembly.Location) ?? ".";
@@ -23,6 +25,7 @@ namespace StatIndex
         {
             public Dictionary<string, string[]> maps { get; set; }
             public string[] vehicleDefaults { get; set; }
+            public string[] questKeys { get; set; }
             public string[] collector { get; set; }
         }
 
@@ -36,10 +39,11 @@ namespace StatIndex
             }
             try
             {
-                var data = JsonConvert.DeserializeObject<Data>(File.ReadAllText(file)) ?? new Data();
+                var data = JsonSerializer.Deserialize<Data>(File.ReadAllText(file)) ?? new Data();
                 Maps = new Dictionary<string, string[]>(data.maps ?? new Dictionary<string, string[]>(), StringComparer.OrdinalIgnoreCase);
-                VehicleDefaults = new HashSet<string>(data.vehicleDefaults ?? new string[0], StringComparer.OrdinalIgnoreCase);
-                Collector = new HashSet<string>(data.collector ?? new string[0], StringComparer.OrdinalIgnoreCase);
+                VehicleDefaults = new HashSet<string>(data.vehicleDefaults ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+                QuestKeys = new HashSet<string>(data.questKeys ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+                Collector = new HashSet<string>(data.collector ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
                 Plugin.Log.LogInfo($"Shipped data: {Maps.Count} keys' locks, {Collector.Count} Collector items");
             }
             catch (Exception e)

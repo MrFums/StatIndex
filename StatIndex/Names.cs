@@ -1,115 +1,115 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Threading;
-using Comfort.Common;
 using EFT;
 using HarmonyLib;
-using JsonType;
 
 namespace StatIndex
 {
-    // Prefix table for item names, built from the server's templates.
+    // The stats of every item as text: what goes in front of its name, and what its cell shows.
+    // Built by the plugin's Runner once the game has its data, so the lookup patch only reads a table.
     internal static class Names
     {
-        private const string NameSuffix = " Name";
-        private const string ShortNameSuffix = " ShortName";
-        private const int IdLength = 24;
+        private const string Suffix = " Name";
+        private const int KeyLength = 24 + 5;
 
-        private sealed class Table
+        private static Dictionary<string, string> _prefixes;
+        // item template -> cell text without armor, which depends on the plates fitted
+        private static Dictionary<IntPtr, (string Before, string After)> _cells = new Dictionary<IntPtr, (string, string)>();
+        private static (int Items, int Keys, int Quests) _builtFrom;
+
+        public static bool Ready => Volatile.Read(ref _prefixes) != null;
+
+        public static void Reset() => Volatile.Write(ref _prefixes, null);
+
+        public static void Tick()
         {
-            public ItemTemplates Source;
-            public int Count;
-            public int KeyVersion;
-            public int CollectorVersion;
-            public Dictionary<string, string> Prefixes;
+            if (!Catalog.Check()) return;
+            QuestItems.Check();
+            KeyMaps.Check();
+            var from = (Catalog.Version, KeyMaps.Version, QuestItems.Version);
+            if (Ready && from == _builtFrom) return;
+            Build();
+            _builtFrom = from;
+            CellLines.RefreshAll();
         }
 
-        private static Table _table;
-        // building looks up map names, which re-enters the lookup patch
-        [ThreadStatic] private static bool _building;
+        private static void Build()
+        {
+            var watch = Stopwatch.StartNew();
+            var prefixes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var onCells = new Dictionary<IntPtr, (string, string)>();
+            int ammo = 0, armor = 0, cells = 0, keys = 0, mods = 0, others = 0;
+            foreach (var pair in Catalog.ByTemplate)
+            {
+                var item = pair.Value;
+                string a = Stats.Ammo(item);
+                string r = Stats.TemplateArmor(item);
+                string c = Stats.Cells(item);
+                string k = Stats.Keys(item);
+                string m = Stats.Attachment(item);
+                string q = Stats.Collector(item);
+                string z = Stats.Zoom(item);
+                string h = Stats.Meds(item);
+                string f = Stats.Food(item);
+                string g = Stats.Grenade(item);
+                if (a != null) ammo++;
+                if (r != null) armor++;
+                if (c != null) cells++;
+                if (k != null) keys++;
+                if (m != null) mods++;
+                if (z != null || h != null || f != null || g != null) others++;
 
-        public static void Reset() => Volatile.Write(ref _table, null);
+                string name = Stats.Join(" ", On(Plugin.Ammo.OnName.Value, a), On(Plugin.Armor.OnName.Value, r),
+                    On(Plugin.Containers.OnName.Value, c), On(Plugin.Keys.OnName.Value, k),
+                    On(Plugin.Attachments.OnName.Value, m), On(Plugin.Scopes.OnName.Value, z), On(Plugin.Meds.OnName.Value, h),
+                    On(Plugin.Food.OnName.Value, f), On(Plugin.Grenades.OnName.Value, g), On(Plugin.Collector.OnName.Value, q));
+                if (name != null) prefixes[item.Id + Suffix] = name + " ";
+
+                string before = On(Plugin.Ammo.OnCell.Value, Stats.AmmoForCell(item));
+                string after = Stats.Join(Stats.CellGap, Stats.ForCell(On(Plugin.Containers.OnCell.Value, c), " slots"),
+                    Stats.ForCell(On(Plugin.Keys.OnCell.Value, k)), Lines(On(Plugin.Attachments.OnCell.Value, m)),
+                    Stats.ForCell(On(Plugin.Scopes.OnCell.Value, z)), Lines(On(Plugin.Meds.OnCell.Value, h)), Lines(On(Plugin.Food.OnCell.Value, f)),
+                    Stats.ForCell(On(Plugin.Grenades.OnCell.Value, Stats.Grenade(item, Stats.CellGap))),
+                    Stats.ForCell(On(Plugin.Collector.OnCell.Value, q)));
+                if (before != null || after != null) onCells[pair.Key] = (before, after);
+            }
+            _cells = onCells;
+            Volatile.Write(ref _prefixes, prefixes);
+            Plugin.Log.LogInfo($"Name stats ready: {ammo} rounds, {armor} armor items, {cells} containers, {keys} keys, {mods} attachments, {others} scopes, meds, food and grenades ({watch.ElapsedMilliseconds} ms)");
+        }
+
+        private static string On(bool on, string text) => on ? text : null;
+
+        private static string Lines(string text) => Stats.ForCell(text)?.Replace(" ", Stats.CellGap);
 
         // hot path: every locale lookup
         public static string Prefix(string key)
         {
-            int length = key.Length;
-            if (length != IdLength + NameSuffix.Length && length != IdLength + ShortNameSuffix.Length) return null;
-            // both " Name" and " ShortName" end in "Name"
-            if (_building || !key.EndsWith("Name", StringComparison.Ordinal)) return null;
-            var table = Current();
-            return table != null && table.Prefixes.TryGetValue(key, out var prefix) ? prefix : null;
+            if (key.Length != KeyLength || !key.EndsWith(Suffix, StringComparison.Ordinal)) return null;
+            var prefixes = Volatile.Read(ref _prefixes);
+            return prefixes != null && prefixes.TryGetValue(key, out string prefix) ? prefix : null;
         }
 
-        private static Table Current()
+        // tight: the same in fewer lines, for a one-row cell with no room below the name
+        public static string OnCell(EFT.InventoryLogic.Item item, EFT.InventoryLogic.ItemController owner, out string tight)
         {
-            if (!Singleton<ItemFactory>.Instantiated) return null;
-            var templates = Singleton<ItemFactory>.Instance.ItemTemplates;
-            if (templates == null || templates.Count == 0) return null;
-            if (!KeyMaps.Ready)
+            tight = null;
+            var template = item.Template;
+            if (template == null) return null;
+            _cells.TryGetValue(template.Pointer, out var text);
+            if (!Catalog.ByTemplate.TryGetValue(template.Pointer, out var stats)) return Stats.Join(Stats.CellGap, text.Before, text.After);
+            string armor = Plugin.Armor.OnCell.Value ? Stats.ForCell(Stats.ItemArmor(item, stats)) : null;
+            string loaded = stats.IsMagazine && Plugin.LoadedMagazines.Value ? Stats.Loaded(item, owner) : null;
+            string shown = Stats.Join(Stats.CellGap, text.Before, loaded, armor, text.After);
+            if (stats.IsMod) tight = (loaded ?? shown)?.Replace(Stats.CellGap, " ");
+            else if (shown != null && shown.Split('\n').Length > 2)
             {
-                _building = true;
-                try
-                {
-                    KeyMaps.Poke();
-                }
-                finally
-                {
-                    _building = false;
-                }
+                int last = shown.LastIndexOf(Stats.CellGap, StringComparison.Ordinal);
+                tight = shown.Substring(0, last) + " " + shown.Substring(last + Stats.CellGap.Length);
             }
-            var table = Volatile.Read(ref _table);
-            if (table != null && ReferenceEquals(table.Source, templates) && table.Count == templates.Count
-                && table.KeyVersion == KeyMaps.Version && table.CollectorVersion == CollectorList.Version) return table;
-            _building = true;
-            try
-            {
-                table = Build(templates);
-            }
-            finally
-            {
-                _building = false;
-            }
-            Volatile.Write(ref _table, table);
-            return table;
-        }
-
-        private static Table Build(ItemTemplates templates)
-        {
-            var table = new Table
-            {
-                Source = templates,
-                Count = templates.Count,
-                KeyVersion = KeyMaps.Version,
-                CollectorVersion = CollectorList.Version,
-                Prefixes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            };
-            int ammo = 0, armor = 0, cells = 0, keys = 0, mods = 0;
-            foreach (var pair in templates)
-            {
-                string id = pair.Key.ToString();
-                if (id.Length != IdLength || pair.Value == null) continue;
-                var template = pair.Value;
-
-                string a = Stats.Ammo(template);
-                string r = Stats.TemplateArmor(template, templates, Plugin.Armor.NameFormat);
-                string c = Stats.Cells(template, Plugin.Containers.NameFormat);
-                string k = Stats.Keys(template, Plugin.Keys.NameFormat);
-                string m = Stats.Attachment(template, Plugin.Attachments.NameFormat);
-                if (m != null) mods++;
-                string q = Stats.Collector(template, Plugin.Collector.NameFormat);
-                if (a != null) ammo++;
-                if (k != null) keys++;
-                if (r != null) armor++;
-                if (c != null) cells++;
-
-                string name = Stats.Join(" ", Plugin.Ammo.OnName.Value ? a : null, Plugin.Armor.OnName.Value ? r : null,
-                    Plugin.Containers.OnName.Value ? c : null, Plugin.Keys.OnName.Value ? k : null,
-                    Plugin.Attachments.OnName.Value ? m : null, Plugin.Collector.OnName.Value ? q : null);
-                if (name != null) table.Prefixes[id + NameSuffix] = name + " ";
-            }
-            Plugin.Log.LogInfo($"Name stats ready: {ammo} rounds, {armor} armor items, {cells} containers, {keys} keys, {mods} attachments");
-            return table;
+            return shown;
         }
     }
 
@@ -123,12 +123,12 @@ namespace StatIndex
             if (!__result || id == null) return;
             try
             {
-                var prefix = Names.Prefix(id);
+                string prefix = Names.Prefix(id);
                 if (prefix != null) localizedValue = prefix + localizedValue;
             }
             catch (Exception e)
             {
-                Plugin.Log.LogError(e);
+                Errors.Log(e);
             }
         }
     }

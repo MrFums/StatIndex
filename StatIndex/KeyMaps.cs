@@ -1,212 +1,166 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using EFT;
-using EFT.Interactive;
-using HarmonyLib;
-using Newtonsoft.Json;
-using Newtonsoft.Json.Linq;
-using UnityEngine;
+using JsonType;
 
 namespace StatIndex
 {
-    // Which maps a key's locks are on. Locks live in map scenes, not server data, so:
-    // - statindex-data.json: scanned from the game files by tools/build_data.py
-    // - learned-locks.json: the last raid scan of each map version (covers modded maps)
-    // Which list counts for a map, checked on every boot:
-    // 1. scans of installed backports (from a map version picker), so the backport wins while it's installed
-    // 2. else the vanilla scan
-    // 3. else the shipped list
-    // A backport's scan is kept when it's uninstalled, and counts again if it comes back.
+    // Which map a key is for. Locks live in the map scenes, which the server knows nothing about, so:
+    // - statindex-data.json: every map's locks, read from the game files by tools/build_data.py
+    // - learned-locks.json: what the last raid on each map had on top of that (modded maps and locks)
+    // Map names, open maps and the items a map asks for at the door come from the server's location list.
     internal static class KeyMaps
     {
         private const string LearnedFile = "learned-locks.json";
         private const string CaseWord = "CASE";
+        private const string QuestWord = "QUEST";
         private const string NoUseWord = "NO USE";
         private const string LetterVowels = "AEIOUY";
-        // a key on this many vehicle models is the models' default, not a real lock
-        private const int VehicleModels = 3;
 
-        private static readonly object Gate = new object();
-        // map id -> map version -> key ids, from raids
-        private static Dictionary<string, Dictionary<string, HashSet<string>>> _learned =
-            new Dictionary<string, Dictionary<string, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
-        // map id -> key ids that count now; built by Rebuild
-        private static Dictionary<string, HashSet<string>> _active = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        private sealed class Saved
+        {
+            public string game { get; set; }
+            public Dictionary<string, string[]> maps { get; set; }
+        }
+
+        // Unity's own version only says 1.0
+        private static readonly string GameVersion = FileVersionInfo.GetVersionInfo(BepInEx.Paths.ExecutablePath).FileVersion ?? "";
+        private static readonly JsonSerializerOptions Indented = new JsonSerializerOptions { WriteIndented = true };
+
+        // map id -> extra key ids found in raids
+        private static readonly Dictionary<string, HashSet<string>> Learned = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        // key id -> map ids, both lists together
+        private static Dictionary<string, HashSet<string>> _maps = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         // map id -> code; null until the location list arrives
         private static Dictionary<string, string> _codes;
-        private static HashSet<string> _playable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // key id -> maps it grants entry to (AccessKeys, e.g. Labs keycard)
-        private static Dictionary<string, List<string>> _entry = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        private static HashSet<string> _itemKeys;
-        private static object _itemKeysFrom;
-        private static int _nextTry;
+        private static HashSet<string> _open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // item id -> maps that ask for it at the door (Labs keycard)
+        private static Dictionary<string, HashSet<string>> _entry = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        private static LocationSettings _source;
+        private static int _count;
+        private static string _shown;
 
         public static int Version { get; private set; }
+
+        public static bool Knows(string map) => _codes != null && !string.IsNullOrEmpty(map) && _codes.ContainsKey(map);
 
         public static void Load()
         {
             try
             {
-                string learned = Path.Combine(Shipped.Folder, LearnedFile);
-                if (File.Exists(learned))
+                string file = Path.Combine(Shipped.Folder, LearnedFile);
+                if (File.Exists(file))
                 {
-                    var read = new Dictionary<string, Dictionary<string, HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var map in JObject.Parse(File.ReadAllText(learned)).Properties())
-                    {
-                        var versions = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-                        // older files: one list per map, counted as vanilla
-                        if (map.Value is JArray list)
-                            versions[Variants.Original] = Ids(list);
-                        else if (map.Value is JObject byVersion)
-                            foreach (var version in byVersion.Properties())
-                                if (version.Value is JArray ids) versions[version.Name] = Ids(ids);
-                        if (versions.Count > 0) read[map.Name] = versions;
-                    }
-                    _learned = read;
+                    var saved = JsonSerializer.Deserialize<Saved>(File.ReadAllText(file));
+                    // another game version has other locks, and the shipped list is newer than that file
+                    if (saved?.maps != null && saved.game == GameVersion)
+                        foreach (var pair in saved.maps)
+                            Learned[pair.Key] = Ids(pair.Value);
                 }
-                Plugin.Log.LogInfo($"Key maps: {_learned.Count} maps learned in raids");
             }
-            catch (Exception e)
+            catch (Exception)
             {
-                Plugin.Log.LogError($"Couldn't read {LearnedFile}: {e}");
+                Plugin.Log.LogInfo($"{LearnedFile} isn't from this version, starting it again");
             }
+            Rebuild();
         }
 
-        private static HashSet<string> Ids(JArray list) =>
-            new HashSet<string>(list.Values<string>().Where(id => !string.IsNullOrEmpty(id)), StringComparer.OrdinalIgnoreCase);
+        private static HashSet<string> Ids(IEnumerable<string> ids) =>
+            new HashSet<string>((ids ?? Array.Empty<string>()).Where(id => !string.IsNullOrEmpty(id)), StringComparer.OrdinalIgnoreCase);
 
-        // Call under Gate. Picks each map's list (see the top of the class).
         private static void Rebuild()
         {
-            var active = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var pair in Shipped.Maps)
-                foreach (var map in pair.Value)
-                {
-                    if (!active.TryGetValue(map, out var keys)) active[map] = keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    keys.Add(pair.Key);
-                }
-            var picked = new List<string>();
-            foreach (var map in _learned)
-            {
-                var lists = map.Value.Where(v => !Variants.IsOriginal(v.Key) && Variants.Installed(map.Key, v.Key)).ToList();
-                if (lists.Count == 0) lists = map.Value.Where(v => Variants.IsOriginal(v.Key)).ToList();
-                // only scans of uninstalled backports: the shipped list stays
-                if (lists.Count == 0) continue;
-                var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var list in lists) keys.UnionWith(list.Value);
-                active[map.Key] = keys;
-                picked.Add(map.Key + "=" + string.Join("+", lists.Select(v => v.Key)));
-            }
-            _active = active;
+            var maps = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in Shipped.Maps) maps[pair.Key] = Ids(pair.Value);
+            foreach (var map in Learned)
+                foreach (string key in map.Value)
+                    Add(maps, key, map.Key);
+            _maps = maps;
             Version++;
-            Plugin.Log.LogInfo("Key maps from raids: " + (picked.Count > 0 ? string.Join(", ", picked) : "none"));
         }
 
-
-        public static bool Ready => _codes != null;
-
-        public static void Poke() => Codes();
+        private static void Add(Dictionary<string, HashSet<string>> to, string id, string map)
+        {
+            if (!to.TryGetValue(id, out var set)) to[id] = set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            set.Add(map);
+        }
 
         // Null until the location list arrives, so nothing reads NO USE early.
-        public static string For(string keyId, JsonType.ItemTemplates templates)
+        public static string ForKey(string id)
         {
-            var codes = Codes();
-            if (codes == null) return null;
-            var maps = new List<string>();
-            lock (Gate)
-            {
-                foreach (var pair in _active)
-                    if (pair.Value.Contains(keyId)) maps.Add(pair.Key);
-                if (_entry.TryGetValue(keyId, out var into))
-                    maps.AddRange(into);
-            }
-            // prefer playable maps, fall back to disabled ones
-            var found = Named(maps.Where(m => _playable.Contains(m)), codes);
-            if (found.Count == 0) found = Named(maps, codes);
-            if (found.Count > 0) return string.Join("/", found);
-            if (OpensItem(keyId, templates)) return CaseWord;
-            return NoUseWord;
-        }
-
-        private static List<string> Named(IEnumerable<string> maps, Dictionary<string, string> codes)
-        {
-            var found = new List<string>();
-            foreach (var map in maps)
-                if (codes.TryGetValue(map, out var code) && !found.Contains(code)) found.Add(code);
-            return found;
-        }
-
-        private static bool OpensItem(string keyId, JsonType.ItemTemplates templates)
-        {
-            if (templates == null) return false;
-            var keys = _itemKeys;
-            if (keys == null || !ReferenceEquals(_itemKeysFrom, templates))
-            {
-                keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var template in templates.Values)
-                    if (template is EFT.InventoryLogic.ILockableComponentTemplate lockable && lockable.KeyIds != null)
-                        foreach (var id in lockable.KeyIds)
-                            if (!string.IsNullOrEmpty(id)) keys.Add(id);
-                _itemKeys = keys;
-                _itemKeysFrom = templates;
-            }
-            return keys.Contains(keyId);
-        }
-
-        private static Dictionary<string, string> Codes()
-        {
-            var codes = _codes;
+            if (_codes == null) return null;
+            IEnumerable<string> maps = _maps.TryGetValue(id, out var locks) ? locks : Enumerable.Empty<string>();
+            if (_entry.TryGetValue(id, out var into)) maps = maps.Concat(into);
+            string codes = Codes(maps);
             if (codes != null) return codes;
-            if (Environment.TickCount - _nextTry < 0) return null;
-            _nextTry = Environment.TickCount + 1000;
+            if (Catalog.CaseKeys.Contains(id)) return CaseWord;
+            return QuestItems.Wants(id) ? QuestWord : NoUseWord;
+        }
 
-            if (!TarkovApplication.Exist(out var app)) return null;
-            var locations = app.Session?.LocationSettings?.locations;
-            if (locations == null || locations.Count == 0) return null;
+        public static string EntryTo(string id) => _codes != null && _entry.TryGetValue(id, out var into) ? Codes(into) : null;
 
-            codes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var playable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var entry = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var location in locations.Values)
+        // Open maps, or the closed ones when it's on no open map.
+        private static string Codes(IEnumerable<string> maps)
+        {
+            var all = maps.Where(_codes.ContainsKey).ToList();
+            var open = all.Where(_open.Contains).ToList();
+            var codes = (open.Count > 0 ? open : all).Select(map => _codes[map]).Distinct().OrderBy(code => code, StringComparer.Ordinal).ToList();
+            return codes.Count > 0 ? string.Join("/", codes) : null;
+        }
+
+        // Reads the server's location list when it's new.
+        public static void Check()
+        {
+            if (!TarkovApplication.Exist(out var app)) return;
+            var settings = app.Session?.LocationSettings;
+            int count = settings?.locations == null ? 0 : settings.locations.Count;
+            if (count == 0 || _source != null && _source.Pointer == settings.Pointer && _count == count) return;
+
+            var codes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var entry = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var location in settings.locations.Values)
             {
-                if (location == null || location.IsHideout || string.IsNullOrEmpty(location.Id)) continue;
-                string name = Shown(location);
-                codes[location.Id] = Code(name);
-                bool visited;
-                lock (Gate) visited = _learned.ContainsKey(location.Id);
-                if (location.Enabled || visited) playable.Add(location.Id);
-                foreach (var key in location.AccessKeys ?? new string[0])
+                string id = location?.Id;
+                if (string.IsNullOrEmpty(id) || location.IsHideout) continue;
+                codes[id] = Code(Shown(location));
+                if (location.Enabled && !location.Locked) open.Add(id);
+                var access = location.access;
+                if (access == null) continue;
+                foreach (var list in new[] { access.menu_PVE, access.menu_PVP, access.transit_PVE, access.transit_PVP })
                 {
-                    if (string.IsNullOrEmpty(key)) continue;
-                    if (!entry.TryGetValue(key, out var list)) entry[key] = list = new List<string>();
-                    list.Add(location.Id);
+                    if (list == null || list.Count == 0) continue;
+                    foreach (string item in list.Keys)
+                        if (!string.IsNullOrEmpty(item)) Add(entry, item, id);
                 }
             }
-            lock (Gate)
-            {
-                _playable = playable;
-                _entry = entry;
-                // every plugin has loaded by now, so the picker knows which backports are installed
-                Rebuild();
-                _codes = codes;
-            }
-            Plugin.Log.LogInfo("Map codes: " + string.Join(", ", codes.Select(p => p.Key + "=" + p.Value)));
-            return codes;
+            _source = settings;
+            _count = count;
+            string shown = string.Join(", ", codes.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + "=" + p.Value + (open.Contains(p.Key) ? "" : " (closed)")))
+                           + "; asked for at the door: " + string.Join(", ", entry.Select(p => p.Key + "=" + string.Join("/", p.Value)));
+            if (shown == _shown) return;
+            _shown = shown;
+            _open = open;
+            _entry = entry;
+            _codes = codes;
+            Version++;
+            Plugin.Log.LogInfo("Map codes: " + shown);
         }
 
         // localized name (Ground Zero, not Sandbox)
-        private static string Shown(JsonType.LocationSettings.Location location)
+        private static string Shown(LocationSettings.Location location)
         {
-            if (!string.IsNullOrEmpty(location._Id)
-                && LocalizationManager.Instance.TryGetLocalization(location._Id + " Name", LocalizationManager.Instance.Culture, out var shown)
-                && !string.IsNullOrEmpty(shown))
+            var locales = LocalizationManager.Instance;
+            if (locales != null && !string.IsNullOrEmpty(location._Id)
+                && locales.TryGetLocalization(location._Id + " Name", locales.Culture, out string shown) && !string.IsNullOrEmpty(shown))
                 return shown;
             return string.IsNullOrEmpty(location.Name) ? location.Id : location.Name;
         }
-
 
         // Woods WDS, Customs CST, Ground Zero GZR, Streets of Tarkov STR, The Lab LAB.
         public static string Code(string name)
@@ -220,7 +174,7 @@ namespace StatIndex
 
             string last = main[main.Count - 1];
             var code = new StringBuilder();
-            foreach (var word in main)
+            foreach (string word in main)
                 if (code.Length < 3) code.Append(word[0]);
             foreach (char c in last.Skip(1))
                 if (code.Length < 3 && LetterVowels.IndexOf(c) < 0) code.Append(c);
@@ -228,101 +182,40 @@ namespace StatIndex
             return code.ToString();
         }
 
-        private static bool VehicleDefault(string key, HashSet<string> models) =>
-            Shipped.VehicleDefaults.Contains(key) || models.Count >= VehicleModels;
+        private static bool IsKey(string id) => Catalog.ById.TryGetValue(id, out var item) && item.IsKey;
 
-        // Kamaz_4310_on (1) -> kamaz_4310
-        private static readonly System.Text.RegularExpressions.Regex ModelState = new System.Text.RegularExpressions.Regex(
-            @"(\s*\(\d+\))+$|_(on|off|open|closed)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-
-        private static string Model(string name)
+        // locked: keys that open a locked lock. spare: keys whose lock was open or turned them down.
+        public static void Learn(string map, HashSet<string> locked, HashSet<string> spare)
         {
-            string previous = null;
-            while (previous != name)
-            {
-                previous = name;
-                name = ModelState.Replace(name, "");
-            }
-            return name.ToLowerInvariant();
-        }
+            // some objects carry a word instead of a key id ("Use" on Labs)
+            locked.RemoveWhere(id => !IsKey(id));
+            spare.RemoveWhere(id => !IsKey(id));
+            var shipped = new HashSet<string>(Shipped.Maps.Where(p => p.Value.Contains(map, StringComparer.OrdinalIgnoreCase)).Select(p => p.Key),
+                StringComparer.OrdinalIgnoreCase);
+            // a door this raid happened to open still counts, unless the shipped list already places its key
+            var extra = Ids(locked.Concat(spare.Where(key => !Shipped.Maps.ContainsKey(key))).Where(key => !shipped.Contains(key)));
+            int unseen = shipped.Count(key => !locked.Contains(key) && !spare.Contains(key));
+            Plugin.Log.LogInfo($"Keys used on {map}: {locked.Count} for locked locks, {spare.Count} for open ones; "
+                               + $"{extra.Count} not in the shipped list, {unseen} of its {shipped.Count} not seen"
+                               + (extra.Count > 0 ? ". New: " + string.Join(", ", extra) : ""));
 
-        public static void Learn(GameWorld world)
-        {
-            string map = world?.LocationId;
-            if (string.IsNullOrEmpty(map)) return;
-            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var models = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-            var onDoors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            // inactive too: the scan replaces the map's list, so a lock off at raid start must still count
-            foreach (var thing in UnityEngine.Object.FindObjectsOfType<WorldInteractiveObject>(true))
-            {
-                if (string.IsNullOrEmpty(thing.KeyId)) continue;
-                if (thing is Trunk)
-                {
-                    if (!models.TryGetValue(thing.KeyId, out var set)) models[thing.KeyId] = set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    set.Add(Model(thing.transform.parent != null ? thing.transform.parent.name : ""));
-                }
-                else onDoors.Add(thing.KeyId);
-            }
-            foreach (var pair in models)
-                if (!VehicleDefault(pair.Key, pair.Value)) keys.Add(pair.Key);
-            keys.UnionWith(onDoors);
-            if (keys.Count == 0) return;
-
-            string version = Variants.Current(map);
-            if (version == null)
-            {
-                Plugin.Log.LogWarning($"Found {keys.Count} locks on {map}, not saved: the map version picker hasn't said which version of the map loaded");
-                return;
-            }
-
-            int shipped, unseen, added, removed;
-            lock (Gate)
-            {
-                var onMap = Shipped.Maps.Where(p => p.Value.Contains(map, StringComparer.OrdinalIgnoreCase)).Select(p => p.Key).ToList();
-                shipped = onMap.Count;
-                unseen = onMap.Count(k => !keys.Contains(k));
-                if (!_learned.TryGetValue(map, out var versions))
-                    _learned[map] = versions = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
-                versions.TryGetValue(version, out var known);
-                added = known == null ? keys.Count : keys.Count(k => !known.Contains(k));
-                removed = known == null ? 0 : known.Count(k => !keys.Contains(k));
-                // this scan is now this map version's whole list
-                versions[version] = keys;
-            }
-            Plugin.Log.LogInfo($"Found {keys.Count} locks on {map} ({version}): {added} new, {removed} gone since last raid, {unseen} of the {shipped} shipped for it not seen");
-            if (added == 0 && removed == 0) return;
-
-            lock (Gate)
-            {
-                Rebuild();
-                try
-                {
-                    var save = _learned.ToDictionary(p => p.Key, p => p.Value.ToDictionary(v => v.Key,
-                        v => v.Value.OrderBy(k => k, StringComparer.Ordinal).ToArray()));
-                    File.WriteAllText(Path.Combine(Shipped.Folder, LearnedFile), JsonConvert.SerializeObject(save, Formatting.Indented));
-                }
-                catch (Exception e)
-                {
-                    Plugin.Log.LogError($"Couldn't save {LearnedFile}: {e}");
-                }
-            }
-        }
-    }
-
-    [HarmonyPatch(typeof(GameWorld), nameof(GameWorld.OnGameStarted))]
-    internal static class GameStartedPatch
-    {
-        [HarmonyPostfix]
-        private static void Postfix(GameWorld __instance)
-        {
+            Learned.TryGetValue(map, out var known);
+            if (known == null ? extra.Count == 0 : known.SetEquals(extra)) return;
+            if (extra.Count > 0) Learned[map] = extra;
+            else Learned.Remove(map);
+            Rebuild();
             try
             {
-                KeyMaps.Learn(__instance);
+                var saved = new Saved
+                {
+                    game = GameVersion,
+                    maps = Learned.ToDictionary(p => p.Key, p => p.Value.OrderBy(k => k, StringComparer.Ordinal).ToArray())
+                };
+                File.WriteAllText(Path.Combine(Shipped.Folder, LearnedFile), JsonSerializer.Serialize(saved, Indented));
             }
             catch (Exception e)
             {
-                Plugin.Log.LogError(e);
+                Plugin.Log.LogError($"Couldn't save {LearnedFile}: {e}");
             }
         }
     }
