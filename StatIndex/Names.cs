@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using EFT;
+using EFT.InventoryLogic;
 using HarmonyLib;
 
 namespace StatIndex
@@ -16,7 +17,7 @@ namespace StatIndex
 
         private static Dictionary<string, string> _prefixes;
         // item template -> cell text without armor, which depends on the plates fitted
-        private static Dictionary<IntPtr, (string Before, string After)> _cells = new Dictionary<IntPtr, (string, string)>();
+        private static Dictionary<Ref, (string Before, string After)> _cells = new Dictionary<Ref, (string, string)>();
         private static (int Items, int Keys, int Quests) _builtFrom;
 
         public static bool Ready => Volatile.Read(ref _prefixes) != null;
@@ -39,7 +40,7 @@ namespace StatIndex
         {
             var watch = Stopwatch.StartNew();
             var prefixes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            var onCells = new Dictionary<IntPtr, (string, string)>();
+            var onCells = new Dictionary<Ref, (string, string)>();
             int ammo = 0, armor = 0, cells = 0, keys = 0, mods = 0, others = 0;
             foreach (var pair in Catalog.ByTemplate)
             {
@@ -93,13 +94,13 @@ namespace StatIndex
         }
 
         // tight: the same in fewer lines, for a one-row cell with no room below the name
-        public static string OnCell(EFT.InventoryLogic.Item item, EFT.InventoryLogic.ItemController owner, out string tight)
+        public static string OnCell(Item item, ItemController owner, out string tight)
         {
             tight = null;
             var template = item.Template;
             if (template == null) return null;
-            _cells.TryGetValue(template.Pointer, out var text);
-            if (!Catalog.ByTemplate.TryGetValue(template.Pointer, out var stats)) return Stats.Join(Stats.CellGap, text.Before, text.After);
+            _cells.TryGetValue(Interop.Key(template), out var text);
+            if (!Catalog.ByTemplate.TryGetValue(Interop.Key(template), out var stats)) return Stats.Join(Stats.CellGap, text.Before, text.After);
             string armor = Plugin.Armor.OnCell.Value ? Stats.ForCell(Stats.ItemArmor(item, stats)) : null;
             string loaded = stats.IsMagazine && Plugin.LoadedMagazines.Value ? Stats.Loaded(item, owner) : null;
             string shown = Stats.Join(Stats.CellGap, text.Before, loaded, armor, text.After);

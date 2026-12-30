@@ -6,7 +6,6 @@ using Comfort.Common;
 using EFT;
 using EFT.HealthSystem;
 using EFT.InventoryLogic;
-using Il2CppInterop.Runtime;
 using JsonType;
 
 namespace StatIndex
@@ -79,12 +78,12 @@ namespace StatIndex
             Grenade = 32768
         }
 
-        // keeps the set alive, so its pointer can't be reused
+        // kept, so its pointer can't be reused (5.0)
         private static ItemTemplates _source;
         private static int _count;
-        private static readonly Dictionary<IntPtr, Shape> Shapes = new Dictionary<IntPtr, Shape>();
+        private static readonly Dictionary<Ref, Shape> Shapes = new Dictionary<Ref, Shape>();
 
-        public static Dictionary<IntPtr, ItemStats> ByTemplate { get; private set; } = new Dictionary<IntPtr, ItemStats>();
+        public static Dictionary<Ref, ItemStats> ByTemplate { get; private set; } = new Dictionary<Ref, ItemStats>();
         public static Dictionary<string, ItemStats> ById { get; private set; } = new Dictionary<string, ItemStats>();
         // keys that open an item (the pistol case)
         public static HashSet<string> CaseKeys { get; private set; } = new HashSet<string>();
@@ -97,7 +96,7 @@ namespace StatIndex
             var templates = Singleton<ItemFactory>.Instance?.ItemTemplates;
             int count = templates == null ? 0 : templates.Count;
             if (count == 0) return false;
-            if (_source != null && _source.Pointer == templates.Pointer && _count == count) return true;
+            if (_source != null && Interop.Same(_source, templates) && _count == count) return true;
             Read(templates);
             _source = templates;
             _count = count;
@@ -107,7 +106,7 @@ namespace StatIndex
 
         private static void Read(ItemTemplates templates)
         {
-            var byTemplate = new Dictionary<IntPtr, ItemStats>();
+            var byTemplate = new Dictionary<Ref, ItemStats>();
             var byId = new Dictionary<string, ItemStats>(StringComparer.OrdinalIgnoreCase);
             var caseKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var inserts = new List<(ItemStats Item, string Insert)>();
@@ -117,7 +116,7 @@ namespace StatIndex
                 if (template == null) continue;
                 var item = new ItemStats { Id = template.StringId };
                 if (string.IsNullOrEmpty(item.Id)) continue;
-                byTemplate[template.Pointer] = item;
+                byTemplate[Interop.Key(template)] = item;
                 byId[item.Id] = item;
 
                 var shape = ShapeOf(template);
@@ -178,7 +177,7 @@ namespace StatIndex
                     foreach (var filter in slot.Filters)
                         if (filter?.Filter != null)
                             foreach (var id in filter.Filter)
-                                if (id != null) inserts.Add((item, id.ToString()));
+                                if (Interop.IdText(id) is string insert) inserts.Add((item, insert));
                 }
             }
             foreach (var (item, insert) in inserts)
@@ -208,9 +207,10 @@ namespace StatIndex
                     if (filter?.Filter == null) continue;
                     foreach (var id in filter.Filter)
                     {
-                        if (id == null) continue;
-                        if (round != null && round != id.ToString()) return null;
-                        round = id.ToString();
+                        string text = Interop.IdText(id);
+                        if (text == null) continue;
+                        if (round != null && round != text) return null;
+                        round = text;
                     }
                 }
             }
@@ -233,7 +233,7 @@ namespace StatIndex
             return string.Join(sight.IsAdjustableOptic ? "-" : "/", best.Select(zoom => zoom.ToString("0.##", CultureInfo.InvariantCulture))) + "x";
         }
 
-        private static Cures CuresOf(Il2CppSystem.Collections.Generic.Dictionary<EDamageEffectType, DamageEffectSpecification> effects)
+        private static Cures CuresOf(GameLists.Dictionary<EDamageEffectType, DamageEffectSpecification> effects)
         {
             var cures = Cures.None;
             if (effects == null) return cures;
@@ -246,7 +246,7 @@ namespace StatIndex
             return cures;
         }
 
-        private static float Effect(Il2CppSystem.Collections.Generic.Dictionary<EHealthFactorType, HealthEffectSpecification> effects, EHealthFactorType type) =>
+        private static float Effect(GameLists.Dictionary<EHealthFactorType, HealthEffectSpecification> effects, EHealthFactorType type) =>
             effects != null && effects.ContainsKey(type) ? effects[type].Value : 0f;
 
         private static void ReadGrenade(ItemStats item, ThrowWeapTemplate grenade)
@@ -261,7 +261,7 @@ namespace StatIndex
 
         private static Shape ShapeOf(ItemTemplate template)
         {
-            IntPtr type = IL2CPP.il2cpp_object_get_class(template.Pointer);
+            Ref type = Interop.TypeOf(template);
             if (Shapes.TryGetValue(type, out var shape)) return shape;
             if (template.TryCast<AmmoTemplate>() != null) shape |= Shape.Ammo;
             if (template.TryCast<ModTemplate>() != null) shape |= Shape.Mod;

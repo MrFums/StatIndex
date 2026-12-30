@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text.Json;
 
 namespace StatIndex
 {
@@ -39,7 +38,7 @@ namespace StatIndex
             }
             try
             {
-                var data = JsonSerializer.Deserialize<Data>(File.ReadAllText(file)) ?? new Data();
+                var data = Interop.ReadJson<Data>(File.ReadAllText(file)) ?? new Data();
                 Maps = new Dictionary<string, string[]>(data.maps ?? new Dictionary<string, string[]>(), StringComparer.OrdinalIgnoreCase);
                 VehicleDefaults = new HashSet<string>(data.vehicleDefaults ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
                 QuestKeys = new HashSet<string>(data.questKeys ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);

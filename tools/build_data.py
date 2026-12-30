@@ -1,4 +1,4 @@
-"""Builds files/statindex-data.json from the game's map scenes and SPT's database (SPT 5.0).
+"""Builds files/<SPT version>/statindex-data.json from the game's map scenes and SPT's database (SPT 5.0 or 4.1).
 
 maps: key id -> map ids its locks are on. Each map's own scene list says which scenes it loads, so a lock is put on
       exactly the maps that load it. Only real lock fields count: a jacket that can hold a key isn't a lock.
@@ -7,7 +7,7 @@ questKeys: keys no lock uses that a quest wants found or handed over.
 collector: fallback Collector item list (existing entries in the output file are kept).
 
     pip install UnityPy
-    python tools/build_data.py <SPT folder> [out] [--report]
+    python tools/build_data.py <SPT folder> files/5.0/statindex-data.json [--report]
 
 Rerun after a game update. Read-only on the install.
 """
@@ -264,6 +264,6 @@ def main(game, out, report):
 
 if __name__ == '__main__':
     args = [a for a in sys.argv[1:] if a != '--report']
-    if not 1 <= len(args) <= 2:
+    if len(args) != 2:
         sys.exit(__doc__)
-    main(args[0], args[1] if len(args) > 1 else os.path.join('files', 'statindex-data.json'), '--report' in sys.argv)
+    main(args[0], args[1], '--report' in sys.argv)

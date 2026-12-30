@@ -77,7 +77,7 @@ namespace StatIndex
         private static int ClassOf(Item item)
         {
             var template = item?.Template;
-            return template != null && Catalog.ByTemplate.TryGetValue(template.Pointer, out var stats) ? stats.ArmorClass : 0;
+            return template != null && Catalog.ByTemplate.TryGetValue(Interop.Key(template), out var stats) ? stats.ArmorClass : 0;
         }
 
         public static string Attachment(ItemStats item)
@@ -156,7 +156,7 @@ namespace StatIndex
         {
             var magazine = item.TryCast<Magazine>();
             var next = magazine?.FirstRealAmmo()?.Template;
-            if (next == null || !Catalog.ByTemplate.TryGetValue(next.Pointer, out var round)) return null;
+            if (next == null || !Catalog.ByTemplate.TryGetValue(Interop.Key(next), out var round)) return null;
             var inventory = owner?.TryCast<InventoryController>();
             if (inventory != null && !inventory.CheckedMagazine(magazine)) return null;
             string text = AmmoForCell(round);
@@ -164,7 +164,7 @@ namespace StatIndex
             var stacks = magazine.Cartridges?._items;
             if (stacks != null)
                 foreach (var stack in stacks)
-                    if (stack?.Template != null && stack.Template.Pointer != next.Pointer) return text + Faint + "+" + Full;
+                    if (stack?.Template != null && !Interop.Same(stack.Template, next)) return text + Faint + "+" + Full;
             return text;
         }
 

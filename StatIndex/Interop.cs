@@ -1,25 +1,11 @@
-using System;
-using System.Collections.Generic;
 using System.Globalization;
-using Il2CppInterop.Runtime.InteropTypes;
 using UnityEngine;
 
 namespace StatIndex
 {
-    internal static class Il2Cpp
+    // What the game versions do differently: Interop.Spt5.cs and Interop.Spt41.cs.
+    internal static partial class Interop
     {
-        public static IEnumerable<T> Items<T>(Il2CppSystem.Collections.Generic.IEnumerable<T> source) where T : Il2CppObjectBase
-        {
-            if (source == null) yield break;
-            var enumerator = source.GetEnumerator();
-            var plain = enumerator.Cast<Il2CppSystem.Collections.IEnumerator>();
-            while (plain.MoveNext()) yield return enumerator.Current;
-        }
-
-        public static IntPtr Key(Il2CppObjectBase obj) => obj == null ? IntPtr.Zero : obj.Pointer;
-
-        public static bool Alive(UnityEngine.Object obj) => obj is not null && obj.Pointer != IntPtr.Zero && obj;
-
         public static Vector2 V2(float x, float y)
         {
             Vector2 v = default;

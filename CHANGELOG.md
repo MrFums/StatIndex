@@ -1,28 +1,41 @@
 # Changelog
 
+## 1.2.0
+
+SPT 4.1 and 5.0 have the same version number from now on. They're still separate zips.
+
+**Both versions**
+
+- You can put the stats in the bottom left corner now, set Position to `BottomLeft` in F12. If there's already an icon or a price there, they go above it
+
+**4.1 only**
+
+1.1.0 never came out for 4.1, so this is mostly what 5.0 got in that one.
+
+- The stats look a lot cleaner on items. They're on a small dark tab now, one stat per line, instead of one long line across the picture. You can change how dark it is in F12
+- They sit in the top left corner by default. If you're updating, your old settings keep them on the right, so change Position in F12 if you want them on the left
+- Meds show what they fix, e.g. `[LB/HB FRAC]`
+- Scopes show their zoom
+- Food and drink show energy and hydration
+- Grenades show the fuse and how many frags
+- Ammo packs show the pen and damage of what's inside
+- Mags can show what's loaded in them. It's off by default, turn it on in F12
+- Keys that are only for a quest say `[QUEST]` instead of `[NO USE]`
+
 ## 1.1.0 for SPT 5.0
 
-- Built for SPT 5.0. Same settings, and your 4.1 config still loads.
-- New look on item cells. The stats sit in a small dark tab in the corner item pictures leave empty, one stat a line, so
-  they no longer cover the item. On traders they're always right under the price.
-- New **Background %** in F12: how dark the tab is, 0 turns it off.
-- Stats sit on the left by default. Set **Position** to UnderName for the right side.
-- Long stats get smaller text in a one-cell item instead of running out of it.
-- Ammo packs show the penetration and damage of the rounds inside. New **Show on ammo packs** switch.
-- Loaded magazines can show the next round's penetration and damage. Off by default, **Show on loaded magazines** in F12.
-- New: what a med fixes, `[LB/HB FRAC]`.
-- New: a scope's magnification, `[1-6x]`.
-- New: energy and hydration in food and drink, `[EN+50 HY-5]`.
-- New: a grenade's fuse and fragments, `[3.5s 90 frags]`.
-- Meds, scopes, food and grenades each have their own switches for the cell and the name.
-- Key maps redone for the game's 1.3.5 maps: 231 keys have a map, up from 202. That adds Icebreaker, Terminal and many
-  Streets keys.
-- Some keys show another map now. The Factory exit key is Factory only, and the TerraGroup storage room keycard is
-  Factory instead of Labs.
-- New `[QUEST]` on a key no lock uses, when a quest asks for it.
-- Items a map asks for at the door show that map even when they aren't keys, such as Icebreaker's repair kit `[ICB]`.
-- Picking between versions of a map is gone. Each map has one list of keys.
-- Stats in the top left corner no longer print over a long item name.
+Works on SPT 5.0 now. Your 4.1 config still loads if you copy it over.
+
+- The stats look a lot cleaner on items. They used to go right across the picture, now they sit in the top left corner. You can change how dark the background is in F12, or put them back on the right
+- Meds show what they fix, e.g. `[LB/HB FRAC]`
+- Scopes show their zoom
+- Food and drink show energy and hydration
+- Grenades show the fuse and how many frags
+- Ammo packs show the pen and damage of what's inside
+- Mags can show what's loaded in them. It's off by default, turn it on in F12
+- Went through all the 1.3.5 maps again for the keys. A lot more of them have a map now, mostly Streets, Icebreaker and Terminal, and a few that were wrong are fixed (the Factory exit key is just Factory now)
+- Keys that are only for a quest say `[QUEST]` instead of `[NO USE]`
+- You can't pick between versions of a map anymore, there's only one list of keys now
 
 ## 1.0.0
 

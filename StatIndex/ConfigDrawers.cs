@@ -69,7 +69,7 @@ namespace StatIndex
             GUILayout.BeginHorizontal();
 
             Color previous = GUI.backgroundColor;
-            GUI.backgroundColor = Il2Cpp.Rgb(r, g, b);
+            GUI.backgroundColor = Interop.Rgb(r, g, b);
             if (GUILayout.Button(GUIContent.none, Swatch, GUILayout.Width(70), GUILayout.Height(18)) && !Open.Remove(entry))
                 Open.Add(entry);
             GUI.backgroundColor = previous;
@@ -112,7 +112,7 @@ namespace StatIndex
             GUILayout.BeginHorizontal();
             GUILayout.Label(name, GUILayout.Width(16));
             float result = GUILayout.HorizontalSlider(value / 255f, 0f, 1f, GUILayout.ExpandWidth(true));
-            byte picked = (byte)Math.Round(Math.Clamp(result, 0f, 1f) * 255f);
+            byte picked = (byte)Math.Round(Math.Min(Math.Max(result, 0f), 1f) * 255f);
             GUILayout.Label(picked.ToString(), GUILayout.Width(30));
             GUILayout.EndHorizontal();
             return picked;

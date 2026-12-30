@@ -2,8 +2,6 @@ using System;
 using System.Collections.Generic;
 using EFT.UI.DragAndDrop;
 using HarmonyLib;
-using Il2CppInterop.Runtime;
-using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
@@ -24,22 +22,22 @@ namespace StatIndex
             Trader
         }
 
-        // by the cell's pointer: the game keeps cells and reuses them
-        private static readonly Dictionary<IntPtr, Line> Lines = new Dictionary<IntPtr, Line>();
+        // the game keeps cells and reuses them
+        private static readonly Dictionary<Ref, Line> Lines = new Dictionary<Ref, Line>();
         private static readonly List<Line> Order = new List<Line>();
         private static readonly List<Line> Settling = new List<Line>();
-        private static readonly Dictionary<IntPtr, Side> Sides = new Dictionary<IntPtr, Side>();
+        private static readonly Dictionary<Ref, Side> Sides = new Dictionary<Ref, Side>();
         private static int _turn;
 
         public static void Update(GridItemView cell)
         {
-            if (!Il2Cpp.Alive(cell) || !Il2Cpp.Alive(cell.Caption)) return;
-            Lines.TryGetValue(cell.Pointer, out var line);
+            if (!Interop.Alive(cell) || !Interop.Alive(cell.Caption)) return;
+            Lines.TryGetValue(Interop.Key(cell), out var line);
             if (line != null && !line.Alive) line = null;
 
             var item = cell.Item;
             string tight = null;
-            string text = item == null || !Wanted(cell) ? null : Names.OnCell(item, cell.ItemController, out tight);
+            string text = item == null || !Wanted(cell) ? null : Names.OnCell(item, Interop.OwnerOf(cell), out tight);
             if (string.IsNullOrEmpty(text))
             {
                 line?.Show(null, null);
@@ -79,7 +77,7 @@ namespace StatIndex
                     line.Check();
                     continue;
                 }
-                if (Lines.TryGetValue(line.CellPointer, out var current) && current == line) Lines.Remove(line.CellPointer);
+                if (Lines.TryGetValue(line.CellKey, out var current) && current == line) Lines.Remove(line.CellKey);
                 Order[i] = Order[Order.Count - 1];
                 Order.RemoveAt(Order.Count - 1);
             }
@@ -88,7 +86,7 @@ namespace StatIndex
         // The player's own side of the trade screen always shows.
         private static bool Wanted(GridItemView cell)
         {
-            IntPtr type = IL2CPP.il2cpp_object_get_class(cell.Pointer);
+            Ref type = Interop.TypeOf(cell);
             if (!Sides.TryGetValue(type, out var side))
             {
                 side = cell.TryCast<RagfairOfferItemView>() != null ? Side.Flea
@@ -131,13 +129,13 @@ namespace StatIndex
             label.lineSpacing = LineSpacing;
             label.margin = Vector4.zero;
             var inside = label.rectTransform;
-            inside.anchorMin = Il2Cpp.V2(0f, 0f);
-            inside.anchorMax = Il2Cpp.V2(1f, 1f);
-            inside.pivot = Il2Cpp.V2(0.5f, 0.5f);
-            inside.offsetMin = inside.offsetMax = Il2Cpp.V2(0f, 0f);
+            inside.anchorMin = Interop.V2(0f, 0f);
+            inside.anchorMax = Interop.V2(1f, 1f);
+            inside.pivot = Interop.V2(0.5f, 0.5f);
+            inside.offsetMin = inside.offsetMax = Interop.V2(0f, 0f);
 
             var line = new Line(cell, caption, rect, back, label);
-            Lines[cell.Pointer] = line;
+            Lines[Interop.Key(cell)] = line;
             Order.Add(line);
             return line;
         }
@@ -150,16 +148,29 @@ namespace StatIndex
         private const float PriceRow = 1.82f;
         // cells lower than this are one row high
         private const float ShortCell = 8f;
+        // other mods' tags that can sit in the bottom left corner too
+        private static readonly string[] OtherTags = { "PriceIndexPriceTag", "BetterFleaMarker" };
+
+        // something drawn in a cell, measured from the cell's bottom left
+        private struct Box
+        {
+            public float Left, Bottom, Right, Top;
+        }
 
         // A dark tab on the cell's edge, one stat a line. On the left it fills the corner item pictures leave empty.
         private sealed class Line
         {
             private const int SettleFrames = 10;
-            private static readonly Il2CppStructArray<Vector3> Corners = new Il2CppStructArray<Vector3>(4);
-            private static readonly Il2CppSystem.Collections.Generic.List<Graphic> Graphics = new Il2CppSystem.Collections.Generic.List<Graphic>();
+            // at the bottom, icons, counts and price tags come and go: look again every this many checks (half a second)
+            private const int Looks = 4;
+            // far past any cell
+            private const float TooBig = 5000f;
+            private static readonly Vector3s Corners = Interop.Vectors(4);
+            private static readonly GameLists.List<Graphic> Graphics = new GameLists.List<Graphic>();
+            private static readonly List<Box> Boxes = new List<Box>();
 
             public readonly GridItemView Cell;
-            public readonly IntPtr CellPointer;
+            public readonly Ref CellKey;
             public bool Settling;
             private readonly TextMeshProUGUI _caption;
             private readonly RectTransform _tab;
@@ -174,11 +185,15 @@ namespace StatIndex
             private bool _shown = true;
             private bool _onLeft;
             private int _settle;
+            private int _look;
+            // for the bottom left: the text, then the same in fewer lines, and their widths at size 1
+            private readonly string[] _ways = new string[3];
+            private readonly float[] _wide = new float[3];
 
             public Line(GridItemView cell, TextMeshProUGUI caption, RectTransform tab, Image back, TextMeshProUGUI label)
             {
                 Cell = cell;
-                CellPointer = cell.Pointer;
+                CellKey = Interop.Key(cell);
                 _caption = caption;
                 _tab = tab;
                 _back = back;
@@ -188,7 +203,7 @@ namespace StatIndex
                 _trading = cell.TryCast<TradingItemView>();
             }
 
-            public bool Alive => Il2Cpp.Alive(Cell) && Il2Cpp.Alive(_label) && Il2Cpp.Alive(_caption);
+            public bool Alive => Interop.Alive(Cell) && Interop.Alive(_label) && Interop.Alive(_caption);
 
             public void Show(string text, string tight)
             {
@@ -200,6 +215,11 @@ namespace StatIndex
                 }
                 _text = text;
                 _tight = tight;
+                Array.Clear(_wide, 0, _wide.Length);
+                _ways[0] = text;
+                _ways[1] = tight == text ? null : tight;
+                string flat = text.Replace(Stats.CellGap, " ");
+                _ways[2] = flat == text || flat == tight ? null : flat;
                 _label.color = Plugin.LineColor;
                 _back.color = Plugin.LineBack;
                 _settle = SettleFrames;
@@ -228,11 +248,21 @@ namespace StatIndex
             {
                 if (!_shown) return;
                 if (!Visible()) SetShown(false);
+                else if (AtBottom())
+                {
+                    _look = (_look + 1) % Looks;
+                    if (_look == 0) PlaceBottom();
+                }
                 else if (OnLeft() != _onLeft) Place();
             }
 
             private void Place()
             {
+                if (AtBottom())
+                {
+                    PlaceBottom();
+                    return;
+                }
                 _onLeft = OnLeft();
                 var cellRect = Cell.transform.TryCast<RectTransform>();
                 Rect cell = cellRect.rect;
@@ -272,12 +302,172 @@ namespace StatIndex
                 int lines = text.Split('\n').Length;
 
                 float side = _onLeft ? 0f : 1f;
-                _tab.anchorMin = _tab.anchorMax = _tab.pivot = Il2Cpp.V2(side, 1f);
-                _tab.sizeDelta = Il2Cpp.V2(tab, (lines * LineHeight + 2f * PadY) * size);
+                _tab.anchorMin = _tab.anchorMax = _tab.pivot = Interop.V2(side, 1f);
+                _tab.sizeDelta = Interop.V2(tab, (lines * LineHeight + 2f * PadY) * size);
                 var inside = _label.rectTransform;
-                inside.offsetMin = Il2Cpp.V2(PadX * size, 0f);
-                _tab.anchoredPosition = Il2Cpp.V2(_onLeft ? Edge : -Edge, -down);
+                inside.offsetMin = Interop.V2(PadX * size, 0f);
+                _tab.anchoredPosition = Interop.V2(_onLeft ? Edge : -Edge, -down);
             }
+
+            // Bottom left, above whatever the game or another mod has in that corner and below the name or price.
+            private void PlaceBottom()
+            {
+                var cellRect = Cell.transform.TryCast<RectTransform>();
+                Rect cell = cellRect.rect;
+                // not laid out yet, the next look gets it
+                if (!(cell.width > 4f * Edge && cell.height > 4f * Edge)) return;
+                FindBoxes(cellRect, cell);
+                float full = _nameSize * Plugin.LineSize.Value / 100f;
+
+                string text = _text;
+                float size = 0f, tab = 0f, up = 0f;
+                bool fitted = false;
+                for (int i = 0; i < _ways.Length && size < full; i++)
+                {
+                    string way = _ways[i];
+                    if (way == null) continue;
+                    // the game may not have set the text up yet in the first frames
+                    if (_settle > 0 || _wide[i] <= 0f) _wide[i] = Wide(way, full);
+                    bool fits = Fit(way, _wide[i], full, cell, out float most, out float wide, out float at);
+                    // nothing fits: the fewest lines
+                    if (fits ? fitted && most <= size : fitted) continue;
+                    fitted = fits;
+                    text = way;
+                    size = most;
+                    tab = wide;
+                    up = at;
+                }
+
+                if (text != _drawn) _label.text = _drawn = text;
+                _label.fontSize = size;
+                _tab.anchorMin = _tab.anchorMax = _tab.pivot = Interop.V2(0f, 0f);
+                _tab.sizeDelta = Interop.V2(tab, TabHeight(text, size));
+                _label.rectTransform.offsetMin = Interop.V2(PadX * size, 0f);
+                _tab.anchoredPosition = Interop.V2(Edge, up);
+            }
+
+            private static float TabHeight(string text, float size) => (text.Split('\n').Length * LineHeight + 2f * PadY) * size;
+
+            private float Wide(string text, float size)
+            {
+                if (text != _drawn) _label.text = _drawn = text;
+                _label.fontSize = size;
+                return _label.GetPreferredValues(text).x / size;
+            }
+
+            // The text size that fits, up to full, with the tab's width and how far up it goes. False when there's no room.
+            private bool Fit(string text, float wide, float full, Rect cell, out float size, out float tab, out float up)
+            {
+                const int tries = 4;
+                const float smallest = 0.6f;
+                wide += 2f * PadX;
+                float high = TabHeight(text, 1f);
+                float least = full * smallest;
+                size = Math.Min(full, (cell.width - 2f * Edge) / wide);
+                for (int i = 0; ; i++)
+                {
+                    tab = wide * size;
+                    float room = Room(tab, high * size, cell.height, out up);
+                    if (high * size <= room + 0.01f) return true;
+                    float smaller = room / high;
+                    if (i == tries || smaller < least)
+                    {
+                        // no room at all: keep it readable and off the name
+                        size = Math.Min(size, least);
+                        tab = wide * size;
+                        up = Math.Max(Edge, up + room - high * size);
+                        return false;
+                    }
+                    size = smaller;
+                }
+            }
+
+            // Free height for a tab this big, and where it starts.
+            private float Room(float tab, float height, float cellHeight, out float up)
+            {
+                float ceiling = cellHeight - Edge;
+                if (Priced()) ceiling = cellHeight - PriceRow * _nameSize;
+                float right = Edge + tab;
+                float middle = cellHeight / 2f - 0.5f;
+                foreach (var box in Boxes)
+                    if (box.Left < right && (box.Bottom + box.Top) / 2f >= middle) ceiling = Math.Min(ceiling, box.Bottom - RowGap);
+
+                up = Edge;
+                bool moved = true;
+                // each box can push it up once
+                for (int i = 0; moved && i <= Boxes.Count; i++)
+                {
+                    moved = false;
+                    foreach (var box in Boxes)
+                    {
+                        if (box.Left >= right || (box.Bottom + box.Top) / 2f >= middle) continue;
+                        if (box.Bottom >= up + height || box.Top + RowGap <= up) continue;
+                        up = box.Top + RowGap;
+                        moved = true;
+                    }
+                }
+                return ceiling - up;
+            }
+
+            // Texts, the info panel's icons, a container's tag, "out of stock" and other mods' tags. Not the item's picture.
+            private void FindBoxes(RectTransform cellRect, Rect cell)
+            {
+                Boxes.Clear();
+                Ref tag = Interop.Key(Cell._tagColor);
+                Transform info = Cell._infoPanel;
+                var stock = _trading == null ? null : _trading._outOfStockPanel;
+                Transform sold = stock != null && stock.activeInHierarchy ? stock.transform : null;
+                Graphics.Clear();
+                Cell.GetComponentsInChildren(Graphics);
+                for (int i = 0; i < Graphics.Count; i++)
+                {
+                    var graphic = Graphics[i];
+                    if (graphic == null || Interop.Same(graphic, _label) || !graphic.enabled || graphic.color.a <= 0.01f) continue;
+                    var text = graphic.TryCast<TextMeshProUGUI>();
+                    if (text != null)
+                    {
+                        if (string.IsNullOrEmpty(text.text)) continue;
+                        Bounds bounds = text.textBounds;
+                        var rect = text.rectTransform;
+                        AddBox(cellRect, cell, rect.TransformPoint(bounds.min), rect.TransformPoint(bounds.max), false);
+                        continue;
+                    }
+                    var place = graphic.transform;
+                    if (Equals(Interop.Key(graphic), tag) || (info != null && place.IsChildOf(info)) || (sold != null && place.IsChildOf(sold)))
+                        AddBox(cellRect, cell, graphic.rectTransform);
+                }
+                Graphics.Clear();
+                foreach (string name in OtherTags)
+                {
+                    var other = Cell.transform.Find(name);
+                    if (other != null && other.gameObject.activeInHierarchy) AddBox(cellRect, cell, other.TryCast<RectTransform>());
+                }
+            }
+
+            private static void AddBox(RectTransform cellRect, Rect cell, RectTransform rect)
+            {
+                if (rect == null) return;
+                rect.GetWorldCorners(Corners);
+                AddBox(cellRect, cell, Corners[0], Corners[2], true);
+            }
+
+            private static void AddBox(RectTransform cellRect, Rect cell, Vector3 from, Vector3 to, bool picture)
+            {
+                Vector3 low = cellRect.InverseTransformPoint(from), high = cellRect.InverseTransformPoint(to);
+                Box box;
+                box.Left = Math.Min(low.x, high.x) - cell.x;
+                box.Right = Math.Max(low.x, high.x) - cell.x;
+                box.Bottom = Math.Min(low.y, high.y) - cell.y;
+                box.Top = Math.Max(low.y, high.y) - cell.y;
+                float width = box.Right - box.Left, height = box.Top - box.Bottom;
+                // a text that isn't drawn yet can measure as billions, or NaN, which fails every test
+                if (!(width > 0.01f && width < TooBig && height > 0.01f && height < TooBig && box.Right > 0f)) return;
+                // shades over the whole cell
+                if (picture && width >= cell.width / 2f && height >= cell.height / 2f) return;
+                Boxes.Add(box);
+            }
+
+            private static bool AtBottom() => Plugin.LinePosition.Value == LinePlace.BottomLeft;
 
             private bool Priced()
             {
@@ -292,7 +482,7 @@ namespace StatIndex
             private float RowBottom(RectTransform cellRect, float xFrom, float xTo, float top, float half)
             {
                 float taken = 0f;
-                IntPtr tag = Il2Cpp.Key(Cell._tagColor);
+                Ref tag = Interop.Key(Cell._tagColor);
                 // the quick-use number, top left
                 var bind = Cell._bindPanel;
                 Transform badge = bind != null && bind.gameObject.activeInHierarchy ? bind.transform : null;
@@ -301,7 +491,7 @@ namespace StatIndex
                 for (int i = 0; i < Graphics.Count; i++)
                 {
                     var graphic = Graphics[i];
-                    if (graphic == null || graphic.Pointer == _label.Pointer || !graphic.enabled || graphic.color.a <= 0f) continue;
+                    if (graphic == null || Interop.Same(graphic, _label) || !graphic.enabled || graphic.color.a <= 0f) continue;
                     Vector3 low, high;
                     var text = graphic.TryCast<TextMeshProUGUI>();
                     if (text != null)
@@ -315,7 +505,7 @@ namespace StatIndex
                     }
                     else
                     {
-                        if (graphic.Pointer != tag && (badge == null || !graphic.transform.IsChildOf(badge))) continue;
+                        if (!Equals(Interop.Key(graphic), tag) && (badge == null || !graphic.transform.IsChildOf(badge))) continue;
                         // 0 bottom-left, 2 top-right
                         graphic.rectTransform.GetWorldCorners(Corners);
                         low = cellRect.InverseTransformPoint(Corners[0]);

@@ -2,22 +2,32 @@ using System;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
-using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
-using Il2CppInterop.Runtime.Injection;
 using UnityEngine;
+#if SPT5
+using BepInEx.Unity.IL2CPP;
+using Il2CppInterop.Runtime.Injection;
+#endif
 
 namespace StatIndex
 {
     [BepInPlugin(Guid, Name, Version)]
+#if SPT5
     public class Plugin : BasePlugin
+#else
+    public class Plugin : BaseUnityPlugin
+#endif
     {
         public const string Guid = "com.fums.statindex";
         public const string Name = "Fums-StatIndex";
-        public const string Version = "1.1.0";
+        public const string Version = "1.2.0";
         private const string DefaultColour = "#D4C794";
 
+        #if SPT5
         internal static new ManualLogSource Log;
+#else
+        internal static ManualLogSource Log;
+#endif
 
         internal static Kind Ammo;
         internal static Kind Armor;
@@ -43,14 +53,29 @@ namespace StatIndex
         internal static Color LineColor { get; private set; }
         internal static Color LineBack { get; private set; }
 
+#if SPT5
         public override void Load()
         {
             Log = base.Log;
+            if (!Begin()) return;
+            ClassInjector.RegisterTypeInIl2Cpp<Runner>();
+            AddComponent<Runner>();
+        }
+#else
+        private void Awake()
+        {
+            Log = Logger;
+            if (Begin()) gameObject.AddComponent<Runner>();
+        }
+#endif
+
+        private bool Begin()
+        {
             // a Fika headless shows no items
             if (Application.isBatchMode)
             {
                 Log.LogInfo("No screen (headless), nothing to do");
-                return;
+                return false;
             }
 
             Ammo = new Kind(Config, "1. Ammo", "penetration and damage, [P:53 D:42]");
@@ -71,8 +96,8 @@ namespace StatIndex
 
             const string line = "7. Cell line";
             LinePosition = Config.Bind(line, "Position", LinePlace.TopLeft,
-                "Where the stats sit in the cell: on the left, or on the right under the item's name. "
-                + "Traders and the flea hide names, so there they're always on the left.");
+                "Where the stats sit in the cell. TopLeft: top left corner. BottomLeft: bottom left corner, above the game's icons there. "
+                + "UnderName: on the right under the item's name. Traders and the flea hide names, so there UnderName goes top left.");
             LineSize = Config.Bind(line, "Text size %", 85,
                 new ConfigDescription("Size of the stats line, as a percent of the item name's size.", new AcceptableValueRange<int>(30, 200)));
             LineColour = Config.Bind(line, "Colour", DefaultColour,
@@ -105,10 +130,9 @@ namespace StatIndex
                 else Names.Reset();
             };
 
-            ClassInjector.RegisterTypeInIl2Cpp<Runner>();
-            AddComponent<Runner>();
             new Harmony(Guid).PatchAll(typeof(Plugin).Assembly);
             Log.LogInfo("StatIndex loaded");
+            return true;
         }
 
         private static void ReadColour()
@@ -118,8 +142,8 @@ namespace StatIndex
                 Log.LogWarning($"\"{LineColour.Value}\" isn't a colour, using {DefaultColour}");
                 Hex.TryParse(DefaultColour, out r, out g, out b);
             }
-            LineColor = Il2Cpp.Rgb(r, g, b);
-            Color back = Il2Cpp.Rgb(8, 9, 8);
+            LineColor = Interop.Rgb(r, g, b);
+            Color back = Interop.Rgb(8, 9, 8);
             back.a = LineBackground.Value / 100f;
             LineBack = back;
         }
@@ -131,9 +155,11 @@ namespace StatIndex
         private const float Every = 0.5f;
         private float _next;
 
+#if SPT5
         public Runner(IntPtr pointer) : base(pointer)
         {
         }
+#endif
 
         private void Update()
         {
@@ -141,7 +167,10 @@ namespace StatIndex
             if (Names.Ready && now < _next) return;
             _next = now + Every;
             Guard(Names.Tick);
+#if SPT5
+            // 4.1 does it when the raid starts (KeyMaps.Spt41.cs)
             Guard(RaidScan.Tick);
+#endif
         }
 
         private void LateUpdate() => Guard(CellLines.Tick);
@@ -184,7 +213,8 @@ namespace StatIndex
     internal enum LinePlace
     {
         UnderName,
-        TopLeft
+        TopLeft,
+        BottomLeft
     }
 
     internal sealed class Kind

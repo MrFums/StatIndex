@@ -1,62 +1,96 @@
 # Stat Index
 
-The stats you look up, on the item itself, for SPT 5.0. Ammo pen and damage, armor class, key maps and more, on
-every stash cell and in front of every item name.
+Puts the stats you keep opening items to check right on the item. Pen and damage on ammo, armour class, what map a key is for, what a med fixes and so on.
 
-![The stash in SPT next to the stash with Stat Index](examples/before-after-stash.webp)
+It shows on the item itself and in front of its name, so you'll see it in your stash, at traders and on the flea.
 
-![Item names on the flea with Stat Index](examples/names.webp)
+![Same stash without and with the mod](examples/before-after-stash.webp)
 
-![Ammo packs, meds, food, grenades and scopes with Stat Index](examples/supplies.webp)
+*Same stash without and with the mod.*
 
-With [Price Index](https://github.com/MrFums/PriceIndex) running too:
+## What it shows
 
-![A stash with Stat Index and Price Index](examples/price-index.webp)
+- **Ammo:** pen and damage. Ammo packs show it for the rounds inside
+- **Armour:** the class, plus what plates are in it. `Lv6/6` is front and back, a `-` means the slot is empty
+- **Rigs, bags and cases:** how many slots you get
+- **Keys:** what map it's for
+- **Attachments:** ergo and recoil
+- **Scopes:** the zoom
+- **Meds:** what they fix
+- **Food and drink:** energy and hydration
+- **Grenades:** the fuse and how many frags, or how long a smoke lasts
+- **Kappa items:** get a `K` so you don't sell them by accident
 
-## Features
+![Ammo packs, meds, food, grenades and scopes](examples/supplies.webp)
 
-- Ammo: penetration and damage, `[P:38 D:52]`, on loose rounds and ammo packs. Can show on loaded magazines too (off by
-  default)
-- Armor: armor class, `[Lv4]`, with `+` if it takes plates; the cell shows each plate fitted, front first, `-` for an
-  empty slot
-- Containers: grid cells inside, `[42]`
-- Keys: the map its lock is on, `[SHR]`; `[CASE]` for an item's lock, `[QUEST]` when only a quest asks for it,
-  `[NO USE]` for neither. Items a map asks for at the door get that map too: Labs card `[LAB]`, Icebreaker's repair kit
-  `[ICB]`
-- Attachments: ergonomics and recoil change, `[E+8 R-2%]`
-- Scopes: magnification, `[1-6x]` when it zooms, `[1/4x]` when it switches
-- Meds: what they fix, `[LB/HB FRAC]`: light bleed, heavy bleed, fracture, blacked limb (`LIMB`), `PAIN`, toxin (`TOX`)
-- Food and drink: energy and hydration, `[EN+50 HY-5]`
-- Grenades: fuse and fragments, `[3.5s 90 frags]`, or how long they smoke, `[1s 90s smoke]`
-- Collector: `[K]` on items Fence's Collector quest (Kappa) asks for
-- Shows on the item's cell in the stash, trader stock and flea offers as a small dark tab, `P 38` above `D 52`, and in front of the name in the inspect window, trader and flea lists, and tooltips
-- Turn each one on or off, for the cell and the name separately
+![Names on the flea](examples/names.webp)
 
-Every key was matched to the locks on the game's own 1.3.5 maps. Locks you find while playing are added to that, so modded
-maps are right once you've played them. Map names, open maps and entry items come from your server.
+*What the names look like on the flea.*
 
-The Collector list comes from your own quest list, so an edited or modded server shows what it really asks for.
+![Prapor's stock](examples/trader.webp)
+
+It can show what's loaded in your mags too, but you have to turn that on in F12. If there's a `+` then the mag has more than one type of round in it.
+
+![Mags with it off and on](examples/loaded-magazines.webp)
+
+If you want prices on your items as well, get [Price Index](https://github.com/MrFums/PriceIndex). I made sure they don't overlap.
+
+![With Price Index](examples/price-index.webp)
+
+*Both mods on.*
+
+## What the letters mean
+
+Keys use a short code for the map. `CST` is Customs, `SHR` is Shoreline, `INT` is Interchange, `STR` is Streets, you'll get the rest. If a key works on two maps you'll see both, like `INT/STR`.
+
+- `CASE` opens an item, not a door
+- `QUEST` doesn't open anything, but a quest needs it
+- `NO USE` isn't used for anything
+
+The key list is from the actual locks in the game's maps, one list for SPT 5.0 and one for 4.1. It also checks the locks on whatever map you load into, so keys for modded maps get picked up once you've been there. On 4.1 that goes for map backports too, and if you've got a map version picker then each version of a map keeps its own keys.
+
+Meds:
+
+- `LB` light bleed
+- `HB` heavy bleed
+- `FRAC` fracture
+- `LIMB` blacked limb
+- `PAIN` painkiller
+- `TOX` toxin
 
 ## Install
 
-1. Close the game.
-2. Extract the zip into your SPT folder.
+Extract the zip into your SPT folder. It's client only, so nothing goes on the server. If you play with Fika then anyone who wants to see it needs to install it.
 
-Client only. In multiplayer, install it on each player's game.
+To update, just extract the new one over the top.
+
+There's a zip for SPT 5.0 and one for SPT 4.1, so grab the one for your version.
 
 ## Settings
 
-F12 > Fums-StatIndex:
+Press F12 and look for Fums-StatIndex. You can turn off anything you don't want, on the item, in the name or both.
 
-- Each type: show on the stash cell, show on full names
-- Ammo style: `[P:53 D:42]`, `[P53 D42]` or `[53/42]`; ammo packs on or off; loaded magazines on or off
-- Cell line: where it sits (left, or right under the name), text size, colour, how dark the tab is, and whether it shows on flea offers and
-  trader stock
+You can also:
+
+- Change how pen and damage are written, e.g. `[P:53 D:42]` or `[53/42]`
+- Move the text to the bottom left corner, or to the right side under the item's name
+- Change the text size, the colour and how dark the background is
+- Turn it off for flea offers or traders
 
 ## Build
 
+It's one codebase for both versions of SPT. This builds both and puts the zips in `dist\5.0` and `dist\4.1`:
+
 ```powershell
-.\build.ps1 -SPTPath D:\SPT
+.\build.ps1
 ```
 
-Needs the .NET 10 SDK and an SPT 5.0 folder that has been started once.
+Put your SPT 5.0 folder in `spt-path.txt` and your SPT 4.1 folder in `spt41-path.txt` first. If you only want one, do `.\build.ps1 -Spt 4.1 -SPTPath D:\SPT`.
+
+You need the .NET 10 SDK, and the SPT 5.0 folder has to have been started once.
+
+In the code, `#if SPT5` is for 5.0 and `#else` is 4.1. Files ending in `.Spt5.cs` or `.Spt41.cs` are only in that build.
+
+## Issues
+
+Post in my thread "fums mods" in mods-development on the SPT Pub Discord ([link](https://discord.com/channels/875684761291599922/1562201063535415536)), or on [GitHub](https://github.com/MrFums/StatIndex/issues).

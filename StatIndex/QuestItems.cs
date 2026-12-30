@@ -25,7 +25,7 @@ namespace StatIndex
         {
             ConditionalTemplatesCollection<QuestTemplate> quests = ConditionalTemplatesStorage.Instance?.GlobalQuestTemplates;
             int count = quests == null ? 0 : quests.Count;
-            if (count == 0 || _source != null && _source.Pointer == quests.Pointer && _count == count) return;
+            if (count == 0 || _source != null && Interop.Same(_source, quests) && _count == count) return;
             Read(quests);
             _source = quests;
             _count = count;
@@ -43,7 +43,7 @@ namespace StatIndex
                 var handOver = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if (quest.Conditions != null && quest.Conditions.TryGetValue(EQuestStatus.AvailableForFinish, out var conditions))
                 {
-                    foreach (var condition in Il2Cpp.Items<Condition>(conditions))
+                    foreach (var condition in Interop.Items<Condition>(conditions))
                     {
                         bool give = condition?.TryCast<ConditionHandoverItem>() != null;
                         if (!give && condition?.TryCast<ConditionFindItem>() == null) continue;
@@ -75,11 +75,12 @@ namespace StatIndex
         private static int SecureCells(QuestTemplate quest)
         {
             if (quest.Rewards == null || !quest.Rewards.TryGetValue(EQuestStatus.Success, out var rewards)) return 0;
-            return Il2Cpp.Items<QuestReward>(rewards)
+            return Interop.Items<QuestReward>(rewards)
                 .Where(reward => reward?.items != null)
                 .SelectMany(reward => reward.items)
-                .Where(item => item?._tpl != null)
-                .Select(item => Catalog.ById.TryGetValue(item._tpl.ToString(), out var stats) && stats.IsSecure ? stats.Cells : 0)
+                .Select(item => item == null ? null : Interop.IdText(item._tpl))
+                .Where(id => id != null)
+                .Select(id => Catalog.ById.TryGetValue(id, out var stats) && stats.IsSecure ? stats.Cells : 0)
                 .DefaultIfEmpty(0).Max();
         }
     }

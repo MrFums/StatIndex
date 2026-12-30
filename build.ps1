@@ -1,9 +1,10 @@
-# Builds the plugin, zips to dist\, installs to SPT.
-#   .\build.ps1 [-SPTPath D:\SPT] [-NoInstall] [-VirusTotal]
-# SPT path also read from spt-path.txt or SPT_PATH.
+# Builds the plugin for SPT 5.0 and 4.1, zips them to dist\5.0 and dist\4.1, installs each to its SPT folder.
+#   .\build.ps1 [-Spt 5.0|4.1] [-SPTPath D:\SPT] [-NoInstall] [-VirusTotal]
+# Without -Spt it builds both. SPT folders are read from spt-path.txt (5.0) and spt41-path.txt (4.1); -SPTPath needs -Spt.
 # -VirusTotal uploads each shipped DLL to VirusTotal (public) and writes "name: report link" lines to dist\virustotal.txt.
 # It needs the API key in the user environment variable VT_API_KEY.
 param(
+    [ValidateSet('5.0', '4.1')] [string[]] $Spt = @('5.0', '4.1'),
     [string] $SPTPath = '',
     [switch] $NoInstall,
     [switch] $VirusTotal
@@ -11,15 +12,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-if (-not $SPTPath) { $SPTPath = $env:SPT_PATH }
-$pathFile = Join-Path $root 'spt-path.txt'
-if (-not $SPTPath -and (Test-Path $pathFile)) { $SPTPath = (Get-Content $pathFile -TotalCount 1).Trim() }
-if (-not $SPTPath -or -not (Test-Path (Join-Path $SPTPath 'BepInEx\core\BepInEx.Unity.IL2CPP.dll'))) {
-    throw 'Point the script at your SPT 5.0 folder: -SPTPath D:\SPT, or put the path in spt-path.txt.'
-}
-if (-not (Test-Path (Join-Path $SPTPath 'BepInEx\interop\Assembly-CSharp.dll'))) {
-    throw "$SPTPath has no BepInEx\interop yet. Start the game once so BepInEx can make it."
-}
+if ($SPTPath -and $Spt.Count -ne 1) { throw '-SPTPath is one SPT folder, so say which version it is with -Spt 5.0 or -Spt 4.1.' }
 $project = Join-Path $root 'StatIndex\StatIndex.csproj'
 $version = ([xml](Get-Content $project)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 $pluginVersion = Select-String -Path (Join-Path $root 'StatIndex\Plugin.cs') -Pattern 'Version = "(.+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value }
@@ -27,47 +20,61 @@ if ($pluginVersion -ne $version) {
     throw "Version mismatch: StatIndex.csproj $version, Plugin.cs $pluginVersion."
 }
 
+# where each version's SPT folder is, checked before anything is built
+$folders = @{}
+foreach ($v in $Spt) {
+    $pathFile = Join-Path $root $(if ($v -eq '5.0') { 'spt-path.txt' } else { 'spt41-path.txt' })
+    $folder = $SPTPath
+    if (-not $folder -and (Test-Path $pathFile)) { $folder = (Get-Content $pathFile -TotalCount 1).Trim() }
+    $needs = if ($v -eq '5.0') { 'BepInEx\interop\Assembly-CSharp.dll' } else { 'EscapeFromTarkov_Data\Managed\Assembly-CSharp.dll' }
+    if (-not $folder -or -not (Test-Path (Join-Path $folder $needs))) {
+        $hint = if ($v -eq '5.0') { ' Start the game once first, so BepInEx can make BepInEx\interop.' } else { '' }
+        throw "Point the script at your SPT $v folder: -Spt $v -SPTPath D:\SPT, or put the path in $(Split-Path $pathFile -Leaf).$hint"
+    }
+    $folders[$v] = $folder
+}
+
 # the SDK may be installed per-user, so it may not be on PATH
 $userDotnet = Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'
 $dotnet = if (Test-Path $userDotnet) { $userDotnet } else { 'dotnet' }
-
-& $dotnet build $project -c Release --nologo "-p:SPTPath=$SPTPath"
-if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed.' }
-$dll = Join-Path $root 'StatIndex\bin\Release\StatIndex.dll'
-
 $dist = Join-Path $root 'dist'
-$stage = Join-Path $dist "StatIndex-$version"
-if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
-$plugin = Join-Path $stage 'BepInEx\plugins\StatIndex'
-New-Item -ItemType Directory -Force $plugin | Out-Null
-Copy-Item $dll $plugin
-Copy-Item (Join-Path $root 'LICENSE') $plugin
-$shippedData = Join-Path $root 'files\statindex-data.json'
-Copy-Item $shippedData $plugin
-
-$zip = Join-Path $dist "StatIndex-$version.zip"
-if (Test-Path $zip) { Remove-Item $zip }
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
-# forward slashes so every unzip tool sees folders
-$archive = [System.IO.Compression.ZipFile]::Open($zip, 'Create')
-try {
-    Get-ChildItem $stage -Recurse -File | ForEach-Object {
-        $entry = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
-        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $_.FullName, $entry) | Out-Null
+
+$stages = @()
+foreach ($v in $Spt) {
+    & $dotnet build $project -c Release --nologo "-p:Spt=$v" "-p:SPTPath=$($folders[$v])"
+    if ($LASTEXITCODE -ne 0) { throw "Plugin build for SPT $v failed." }
+
+    $stage = Join-Path $dist "$v\StatIndex-$version"
+    if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+    $plugin = Join-Path $stage 'BepInEx\plugins\StatIndex'
+    New-Item -ItemType Directory -Force $plugin | Out-Null
+    Copy-Item (Join-Path $root "StatIndex\bin\$v\StatIndex.dll"), (Join-Path $root 'LICENSE'), (Join-Path $root "files\$v\statindex-data.json") $plugin
+    $stages += $stage
+
+    $zip = "$stage$(if ($v -eq '5.0') { '-spt5' }).zip"
+    if (Test-Path $zip) { Remove-Item $zip }
+    # forward slashes so every unzip tool sees folders
+    $archive = [System.IO.Compression.ZipFile]::Open($zip, 'Create')
+    try {
+        Get-ChildItem $stage -Recurse -File | ForEach-Object {
+            $entry = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $_.FullName, $entry) | Out-Null
+        }
     }
+    finally {
+        $archive.Dispose()
+    }
+    Write-Host "Packed $zip"
 }
-finally {
-    $archive.Dispose()
-}
-Write-Host "Packed $zip"
 
 if ($VirusTotal) {
     $key = [Environment]::GetEnvironmentVariable('VT_API_KEY', 'User')
     if (-not $key) { $key = $env:VT_API_KEY }
     if (-not $key) { throw 'Set the VirusTotal API key first: [Environment]::SetEnvironmentVariable(''VT_API_KEY'', ''<key>'', ''User'')' }
 
-    # the DLLs that ship, from the zip's staging folder
-    $dlls = Get-ChildItem $stage -Recurse -File -Filter *.dll
+    # the DLLs that ship, from the zips' staging folders
+    $dlls = Get-ChildItem $stages -Recurse -File -Filter *.dll
     if (-not $dlls) { throw 'No DLLs to upload.' }
 
     # VirusTotal uploads are public: stop if a DLL holds a local path or a private word.
@@ -93,7 +100,7 @@ if ($VirusTotal) {
         finally { Pop-Location }
         if ($LASTEXITCODE -ne 0) { throw "VirusTotal upload of $($file.Name) failed: $response" }
         $sha = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-        $lines += "$($file.Name): https://www.virustotal.com/gui/file/$sha"
+        $lines += "$($file.Name) ($($file.FullName.Substring($dist.Length + 1).Split('\')[0])): https://www.virustotal.com/gui/file/$sha"
     }
     Set-Content -Path (Join-Path $dist 'virustotal.txt') -Value $lines -Encoding ascii
     Write-Host 'VirusTotal (scans take a minute or two to finish):'
@@ -101,10 +108,11 @@ if ($VirusTotal) {
 }
 
 if (-not $NoInstall) {
-    $dest = Join-Path $SPTPath 'BepInEx\plugins\StatIndex'
-    New-Item -ItemType Directory -Force $dest | Out-Null
-    # learned-locks.json is the player's, leave it
-    try { Copy-Item $dll, $shippedData -Destination $dest -Force -ErrorAction Stop; Write-Host "Installed to $dest" }
-    catch { Write-Warning "Couldn't copy the plugin into $dest. Close the game and build again. ($($_.Exception.Message))" }
-
+    foreach ($v in $Spt) {
+        $dest = Join-Path $folders[$v] 'BepInEx\plugins\StatIndex'
+        New-Item -ItemType Directory -Force $dest | Out-Null
+        # learned-locks.json is the player's, leave it
+        try { Copy-Item (Join-Path $dist "$v\StatIndex-$version\BepInEx\plugins\StatIndex\*") -Destination $dest -Force -ErrorAction Stop; Write-Host "Installed to $dest" }
+        catch { Write-Warning "Couldn't copy the plugin into $dest. Close the game and build again. ($($_.Exception.Message))" }
+    }
 }
